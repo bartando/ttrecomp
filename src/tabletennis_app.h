@@ -67,9 +67,7 @@ class TabletennisApp : public rex::ReXApp {
       auto* graphics_system =
           static_cast<rex::graphics::GraphicsSystem*>(
               runtime()->graphics_system());
-      graphics_system->RequestFrameTrace();
-      REXLOG_INFO(
-          "Gameplay GPU frame trace requested from verified title marker");
+      tabletennis::test::RequestGameplayArtifacts(graphics_system);
     });
   }
 

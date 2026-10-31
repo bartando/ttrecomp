@@ -3,6 +3,10 @@
 #include "generated/default/tabletennis_init.h"
 
 #include <atomic>
+#include <condition_variable>
+#include <fstream>
+#include <rex/graphics/graphics_system.h>
+#include <rex/ui/presenter.h>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -37,6 +41,10 @@ REXCVAR_DEFINE_STRING(
     "Test-only: controller presses on a timeline, `seconds:buttons` pairs "
     "(XInput bits, hex) separated by commas, e.g. 70:1000,82:2 for A then "
     "d-pad down. Works on every platform, for unattended menu navigation.");
+
+REXCVAR_DEFINE_STRING(
+    tabletennis_test_gameplay_image, "", "Table Tennis",
+    "Test-only: save a PPM gameplay screenshot through the GPU presenter, ten seconds into the match.");
 
 namespace tabletennis::test {
 namespace {
@@ -116,6 +124,7 @@ std::atomic<int64_t> g_no_player_state_since_ns = 0;
 std::atomic<bool> g_no_player_retry_uses_a = false;
 std::mutex g_trace_requester_mutex;
 std::function<void()> g_trace_requester;
+std::jthread g_gameplay_image_thread;
 
 const char *WaitReasonName(WaitReason reason) {
   switch (reason) {
@@ -431,6 +440,8 @@ void InstallFrontendLaunchTest() {
 }
 
 void ShutdownFrontendLaunchTest() {
+  g_gameplay_image_thread.request_stop();
+  if (g_gameplay_image_thread.joinable()) g_gameplay_image_thread.join();
   g_installed.store(false, std::memory_order_release);
   const bool bootstrap_active =
       g_bootstrap_active.exchange(false, std::memory_order_acq_rel);
@@ -449,6 +460,34 @@ void SetGameplayTraceRequester(std::function<void()> requester) {
   g_trace_requester = std::move(requester);
 }
 
+void RequestGameplayArtifacts(rex::graphics::GraphicsSystem* graphics) {
+  if (REXCVAR_GET(tabletennis_test_capture_gameplay_trace)) {
+    graphics->RequestFrameTrace();
+    REXLOG_INFO("Gameplay GPU frame trace requested from verified title marker");
+  }
+  const std::string path = REXCVAR_GET(tabletennis_test_gameplay_image);
+  if (path.empty()) return;
+  g_gameplay_image_thread = std::jthread([graphics, path](std::stop_token stop) {
+    std::mutex mutex;
+    std::condition_variable_any condition;
+    std::unique_lock lock(mutex);
+    condition.wait_for(lock, stop, std::chrono::seconds(10), [] { return false; });
+    if (stop.stop_requested()) return;
+    rex::ui::RawImage image;
+    if (!graphics->presenter() || !graphics->presenter()->CaptureGuestOutput(image)) {
+      REXLOG_ERROR("Gameplay image capture failed");
+      return;
+    }
+    std::ofstream file(path, std::ios::binary);
+    file << "P6\n" << image.width << ' ' << image.height << "\n255\n";
+    for (uint32_t y = 0; y < image.height; ++y)
+      for (uint32_t x = 0; x < image.width; ++x)
+        file.write(reinterpret_cast<const char*>(image.data.data() + y*image.stride + x*4), 3);
+    if (file) REXLOG_INFO("Gameplay image saved: {} ({}x{})", path, image.width, image.height);
+    else REXLOG_ERROR("Could not save gameplay image: {}", path);
+  });
+}
+
 void NotifyGameplayReached() {
   if (!g_continue_active.exchange(false, std::memory_order_acq_rel)) {
     return;
@@ -461,7 +500,8 @@ void NotifyGameplayReached() {
     REXLOG_INFO(
         "Table Tennis test path: gameplay reached; synthetic input disabled");
   }
-  if (!REXCVAR_GET(tabletennis_test_capture_gameplay_trace)) {
+  if (!REXCVAR_GET(tabletennis_test_capture_gameplay_trace) &&
+      REXCVAR_GET(tabletennis_test_gameplay_image).empty()) {
     return;
   }
 

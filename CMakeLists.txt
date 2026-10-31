@@ -144,6 +144,7 @@ else()
 endif()
 
 rexglue_setup_target(tabletennis)
+include(cmake/TTDecomp.cmake)
 
 if(APPLE)
     target_include_directories(tabletennis PRIVATE "${TABLETENNIS_GENERATED_DIR}")

@@ -191,6 +191,13 @@ int run_game() {
   // edge of every resolve uncovered: garbage strips and a cyan fringe under
   // blurs. The standard guest-pixel offset with edge fill renders them clean.
   rex::cvar::SetFlagByName("draw_resolution_scaled_half_pixel_offset", "false");
+  // PS5 VideoOut runs at 59.94 Hz (FIFO). A 60.00 Hz software guest vblank
+  // drifts against it with a ~17.3 s beat period, colliding on the shared
+  // Vulkan queue for ~6 s each cycle (qsubmit spiking from ~0.15 ms to ~3 ms,
+  // presenter submit to ~1.8 ms, and FIFO dropping frames to 33.4 ms). Pace
+  // the guest directly from the FIFO swapchain instead.
+  rex::cvar::SetFlagByName("vsync", "false");
+  rex::cvar::SetFlagByName("presenter_strict_guest_output_backpressure", "true");
   rex::InitLoggingEarly();
   rex::LogConfig logging;
   logging.log_to_console = false;

@@ -171,6 +171,30 @@ PS5 screenshots are JPEG XR files under
 `/user/av_contents/photo/NPXS40087/PPSA99782/`. Decode them with Python's
 `imagecodecs.jpegxr_decode`.
 
+## Frame pacing: 60.00 Hz guest vs 59.94 Hz FIFO beat
+
+Even with 2x holding an average 60 fps, live matches showed periodic ~4-6 s
+stutter waves every ~17.3 s (felt as dips to 30 fps) at both 720p and 1440p.
+
+- `PS5 VideoOut` presents on a 59.94 Hz (`59940 mHz`) FIFO swapchain
+  (`59.942 Hz`, 16.683 ms measured), while the shared app defaults paced the
+  guest vblank timer at 60.000 Hz (16.667 ms).
+- Every ~17.3 s (`1 / (60.000 - 59.942)`), the two clocks drifted into phase
+  and collided on the shared Vulkan graphics/present queue:
+  - `GPU Commands` `qsubmit` spiked from ~0.14 ms to 2.8-3.3 ms (which also
+    explained the ~2.8 ms submit cost noted above);
+  - `VulkanPresenter` `submit` spiked from ~0.04 ms to 1.8 ms and `present`
+    from ~0.01 ms to 2.5 ms;
+  - missed FIFO vblanks doubled frame intervals to 33.4 ms (30 fps) while the
+    average FPS counter still reported 60.00.
+- **Fix (`ps5/game/main.cpp`):** disable the competing 60.00 Hz software
+  vblank (`vsync = false`) and lock guest swaps directly to the hardware FIFO
+  swapchain (`presenter_strict_guest_output_backpressure = true`). Across a
+  4 min live match, the ~17.3 s wave disappeared completely, presenter
+  `submit`/`present` stayed flat at ~30 us / ~9 us, `qsubmit` stayed at
+  0.13-0.25 ms, and cadence locked to 16.68 ms (59.94 Hz) with 4.5-6.5 ms of
+  headroom per frame.
+
 ## Tooling
 
 - `ps5/run_match.py --host <ip> --seconds 40 --cvar gpu_cpu_profile=true
